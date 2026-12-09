@@ -45,6 +45,9 @@ next-env.d.ts
 # Shared privately with the author by Nafas — must NOT be committed or redistributed.
 /data/historical/
 
+# model experiments (exported datasets, autofit sessions and reports) — local only
+/experiments/
+
 # local agent/editor scratch
 /.claude/settings.local.json
 /.claude/scheduled_tasks.lock

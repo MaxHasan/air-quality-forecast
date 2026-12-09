@@ -88,7 +88,12 @@ import { pathToFileURL } from 'node:url';
 import { addLocalDays } from '../../src/lib/format';
 import { maeDifference, olsFit2, olsPredict, type OlsFit, type OlsSample } from '../../src/lib/regression';
 import { lagSpec, selectAnchors, type DailyMean, type LagSpec } from '../../src/lib/rolling';
-import { LOCATIONS, MIN_HOURS_FOR_SCORING, type LocationConfig } from '../../src/lib/stations';
+import {
+  isRetiredLocation,
+  LOCATIONS,
+  MIN_HOURS_FOR_SCORING,
+  type LocationConfig,
+} from '../../src/lib/stations';
 import type {
   HorizonDays,
   Json,
@@ -1048,8 +1053,12 @@ function decideVariant(reports: VariantLocationReport[]): {
  *
  * The remaining unused satellites -- bogor, depok, tangerang -- have archives
  * but no location, which is the reverse problem and a much easier one.
+ *
+ * This is every slug-to-file mapping, retired locations included: the archive
+ * outlives the live feed, and a location that comes back should not have to
+ * rediscover which file was its own. What actually gets fitted is TRAINABLE.
  */
-export const TRAINABLE: { slug: LocationSlug; file: string }[] = [
+export const NAFAS_ARCHIVES: readonly { slug: LocationSlug; file: string }[] = [
   { slug: 'jakarta-central', file: 'nafas_central_jakarta.csv' },
   { slug: 'jakarta-north', file: 'nafas_north_jakarta.csv' },
   { slug: 'jakarta-south', file: 'nafas_south_jakarta.csv' },
@@ -1057,6 +1066,20 @@ export const TRAINABLE: { slug: LocationSlug; file: string }[] = [
   { slug: 'bsd', file: 'nafas_south_tangerang.csv' },
   { slug: 'bekasi', file: 'nafas_bekasi.csv' },
 ];
+
+/**
+ * The archives that get fitted: NAFAS_ARCHIVES minus retired locations.
+ *
+ * Derived rather than hand-maintained because the hand-maintained version
+ * broke. Retiring jakarta-north (2026-09-20) removed it from LOCATIONS but not
+ * from here, so main()'s lookup threw on it and `npm run calibrate` died before
+ * printing a line, in every mode but --variants. Filtering on
+ * isRetiredLocation() means the next retirement is a change to stations.ts
+ * alone. A slug that is neither active nor retired is a typo, and still throws.
+ */
+export const TRAINABLE: readonly { slug: LocationSlug; file: string }[] = NAFAS_ARCHIVES.filter(
+  (a) => !isRetiredLocation(a.slug),
+);
 
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
@@ -1280,6 +1303,14 @@ async function main(): Promise<void> {
       .map((l) => l.slug)
       .join(', ')}`,
   );
+  const retiredArchives = NAFAS_ARCHIVES.filter((a) => isRetiredLocation(a.slug));
+  if (retiredArchives.length > 0) {
+    console.log(
+      `
+  retired — archive kept, not fitted:
+    ${retiredArchives.map((a) => a.slug).join(', ')}`,
+    );
+  }
   console.log(
     '\n  CAVEAT: this backtest feeds the models ERA5 actuals for the target day, i.e. a\n' +
       '  perfect wind forecast. Live skill will be lower by Open-Meteo’s wind error, and\n' +

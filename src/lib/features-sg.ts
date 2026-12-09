@@ -8,11 +8,14 @@
  * rolling.ts gives at length — the train/inference mismatch this project has
  * already paid for twice came from two copies of one definition drifting apart.
  *
- * Information parity with the 20:37 local run on `asOf`:
+ * Information parity with the forecast run on `asOf`:
  *   - PM2.5: complete days strictly before `asOf` only (the same rule as
- *     `selectAnchors`; today's partial row is never an input).
- *   - Weather: the last COMPLETE day, `asOf − 1`. Neither `asOf` itself (still
- *     partial at 20:37) nor the target day (an oracle) is ever read.
+ *     `selectAnchors`; today's partial row is never an input). The CALLER
+ *     passes daily means as they stood at the run's cutoff — see
+ *     scripts/experiments/as-of.ts — because `daily_aq` is rewritten later.
+ *   - Weather: the day `asOf − WEATHER_LAG_DAYS`, never a fresher one. Weather
+ *     rows keep being rewritten for two days after they happen (see below), so
+ *     a fresher day would carry values no run could have seen.
  *   - CAMS: the h1 forecast for the target day, which the run already has.
  *
  * Pure: no I/O, no clock. `asOf` is always passed in.
@@ -25,6 +28,21 @@ import type { LocalDate } from './types';
 
 /** How many individual prior days are exposed as `pm25_d1..pm25_dN`. */
 export const FEATURE_LAG_DAYS = 7;
+
+/**
+ * How many days before `asOf` the weather features are taken from.
+ *
+ * Every `ingest-weather` run rewrites the Open-Meteo hours from UTC midnight
+ * `past_days` (2) days before its own UTC date. A Singapore local day L ends at
+ * 16:00 UTC on L, so any run on UTC dates up to L + 2 can still rewrite it —
+ * and those runs are all done by 00:00 UTC on L + 3, which is 08:00 SGT, before
+ * local day L + 4 begins. So asOf − 4 is final at ANY time on asOf, whenever
+ * the forecast run and the ingests actually fire. That matters: before the
+ * external pinger, the forecast ran between 00:00 and 05:00 SGT and the
+ * evening ingest drifted past 23:00 UTC, so asOf − 3 was usually still open.
+ * Change this together with `past_days` in ingest-weather.yml.
+ */
+export const WEATHER_LAG_DAYS = 4;
 
 /** The `daily_weather` columns this module reads, and no others. */
 export interface DailyWeatherRow {
@@ -56,7 +74,7 @@ export interface SgFeatureRow {
   pm25_roll7: number | null;
   /** Exactly production's `persistence` value for this issue date. */
   pm25_persist: number | null;
-  /** Weather of asOf − 1. */
+  /** Weather of asOf − WEATHER_LAG_DAYS. */
   wx_wind_avg_ms: number | null;
   wx_wind_max_ms: number | null;
   wx_wind_dir_deg: number | null;
@@ -69,7 +87,7 @@ export interface SgFeatureRow {
   cams_h1: number | null;
 }
 
-/** Every column name, in a stable order — the CSV header and the parity test both use it. */
+/** Every column name, in a stable order — the CSV header and tests/features-sg.test.ts both use it. */
 export const SG_FEATURE_COLUMNS: readonly (keyof SgFeatureRow)[] = [
   'pm25_d1',
   'pm25_d2',
@@ -91,10 +109,21 @@ export const SG_FEATURE_COLUMNS: readonly (keyof SgFeatureRow)[] = [
   'cams_h1',
 ] as const;
 
+/** Every date a feature row was actually built from. `assertNoLookahead` checks these. */
+export interface SgInputDates {
+  /** The `pm25_dK` days that produced a value. */
+  lagDates: LocalDate[];
+  /** The calendar span behind `pm25_roll7`, when it has a value. */
+  rollingWindow: { start: LocalDate; end: LocalDate } | null;
+  /** The day behind `pm25_persist`, when it has a value. */
+  anchorDate: LocalDate | null;
+  /** The day behind the `wx_*` columns, when they have values. */
+  weatherDate: LocalDate | null;
+}
+
 export interface SgFeatureResult {
   features: SgFeatureRow;
-  /** The newest date any input was read from. Always < asOf for PM2.5 and weather — asserted by callers. */
-  newestInputDate: LocalDate | null;
+  inputDates: SgInputDates;
 }
 
 const num = (x: number | null | undefined): number | null =>
@@ -104,7 +133,7 @@ const num = (x: number | null | undefined): number | null =>
  * The feature row for a forecast issued on `asOf`.
  *
  * `dailyMeans` and `weatherRows` may hold any dates, in any order, including
- * dates on or after `asOf`: everything at or past the information cut-off is
+ * dates on or after `asOf`: everything past the information cut-off is
  * ignored here rather than trusted to the caller.
  */
 export function buildSgFeatures(
@@ -115,28 +144,29 @@ export function buildSgFeatures(
 ): SgFeatureResult {
   const sel = selectAnchors(dailyMeans, asOf, lagSpec(ROLLING_MEAN_WINDOW_DAYS, MIN_HOURS_FOR_SCORING));
 
-  // Deepest row per date, as selectAnchors resolves duplicates.
+  // Deepest usable row per date, as selectAnchors resolves duplicates: a
+  // non-finite row is dropped first, so it can never shadow a real one.
   const byDate = new Map<LocalDate, DailyMean>();
   for (const r of dailyMeans) {
+    if (!Number.isFinite(r.pm25_avg) || !Number.isFinite(r.hours_count)) continue;
     const seen = byDate.get(r.local_date);
     if (!seen || r.hours_count > seen.hours_count) byDate.set(r.local_date, r);
   }
 
   const lags: (number | null)[] = [];
-  let newest: LocalDate | null = null;
+  const lagDates: LocalDate[] = [];
   for (let k = 1; k <= FEATURE_LAG_DAYS; k += 1) {
     const d = addLocalDays(asOf, -k);
     const row = d ? byDate.get(d) : undefined;
-    const ok = row && row.hours_count >= MIN_HOURS_FOR_SCORING && Number.isFinite(row.pm25_avg);
+    const ok = d !== null && row !== undefined && row.hours_count >= MIN_HOURS_FOR_SCORING && Number.isFinite(row.pm25_avg);
     lags.push(ok ? row.pm25_avg : null);
-    if (ok && d && (newest === null || d > newest)) newest = d;
+    if (ok) lagDates.push(d);
   }
 
-  const wxDate = addLocalDays(asOf, -1);
+  const wxDate = addLocalDays(asOf, -WEATHER_LAG_DAYS);
   const wx = wxDate
     ? weatherRows.find((w) => w.local_date === wxDate && w.hours_count >= MIN_WEATHER_HOURS)
     : undefined;
-  if (wx && (newest === null || wx.local_date > newest)) newest = wx.local_date;
 
   return {
     features: {
@@ -159,6 +189,34 @@ export function buildSgFeatures(
       wx_blh_avg_m: num(wx?.blh_avg_m),
       cams_h1: num(camsH1),
     },
-    newestInputDate: newest,
+    inputDates: {
+      lagDates,
+      rollingWindow: sel.rolling ? { start: sel.rolling.windowStart, end: sel.rolling.windowEnd } : null,
+      anchorDate: sel.anchor?.local_date ?? null,
+      weatherDate: wx ? wx.local_date : null,
+    },
   };
+}
+
+/**
+ * Throws unless every input of a 1-day-ahead row for `targetDate` predates its
+ * issue date.
+ *
+ * The issue date is derived HERE from the target, not taken from whatever
+ * `asOf` the caller handed `buildSgFeatures` — so a caller that passes the
+ * wrong `asOf` (the target itself, say) is caught rather than agreed with.
+ */
+export function assertNoLookahead(result: SgFeatureResult, targetDate: LocalDate, label = targetDate): void {
+  const issue = addLocalDays(targetDate, -1);
+  const lastWeather = addLocalDays(targetDate, -1 - WEATHER_LAG_DAYS);
+  if (!issue || !lastWeather) throw new Error(`LEAK CHECK: bad target date ${targetDate}`);
+
+  const { lagDates, rollingWindow, anchorDate, weatherDate } = result.inputDates;
+  const pm25Dates = [...lagDates, ...(rollingWindow ? [rollingWindow.start, rollingWindow.end] : []), ...(anchorDate ? [anchorDate] : [])];
+  for (const d of pm25Dates) {
+    if (d >= issue) throw new Error(`LEAK: ${label} used PM2.5 from ${d}, on or after its issue date ${issue}`);
+  }
+  if (weatherDate !== null && weatherDate > lastWeather) {
+    throw new Error(`LEAK: ${label} used weather from ${weatherDate}, later than ${lastWeather} (issue ${issue} − ${WEATHER_LAG_DAYS})`);
+  }
 }

@@ -3,9 +3,12 @@
  *
  *   npx tsx scripts/experiments/compare-autofit.ts [path/to/test.predictions.csv]
  *
- * Reads experiments/autofit-sg/holdout/{test.csv, baselines.csv} and autofit's
- * predictions for test.csv (from `autofit predict`, run only after the loop
- * ended, in a container that mounts the holdout read-only).
+ * Reads experiments/autofit-sg/holdout/test_features.csv (the rows B predicted,
+ * no labels), answers/baselines.csv (actuals and the baselines; never mounted
+ * into a container) and autofit's predictions for test_features.csv (from
+ * `autofit predict`, run only after the loop ended, in a container that mounts
+ * holdout/ read-only). Predictions that carry target_date + location are
+ * joined on them; otherwise they are taken in test_features.csv's row order.
  *
  * The decision rule was fixed before the data was exported (see manifest.json):
  *   per test date, the mean |error| across the 5 regions (regions move
@@ -47,12 +50,12 @@ interface Row {
 
 function main(): void {
   const predsPath = process.argv[2] ?? join(DIR, 'scored', 'test.predictions.csv');
-  const test = readCsv(join(DIR, 'holdout', 'test.csv'));
-  const base = readCsv(join(DIR, 'holdout', 'baselines.csv'));
+  const test = readCsv(join(DIR, 'holdout', 'test_features.csv'));
+  const base = readCsv(join(DIR, 'answers', 'baselines.csv'));
   const preds = readCsv(predsPath);
 
-  if (test.length !== base.length) throw new Error(`test.csv ${test.length} rows vs baselines.csv ${base.length}`);
-  if (preds.length !== test.length) throw new Error(`${predsPath}: ${preds.length} rows, test.csv has ${test.length}`);
+  if (test.length !== base.length) throw new Error(`test_features.csv ${test.length} rows vs baselines.csv ${base.length}`);
+  if (preds.length !== test.length) throw new Error(`${predsPath}: ${preds.length} rows, test_features.csv has ${test.length}`);
 
   // The prediction column: whatever autofit named it, it is the one column the
   // test file does not have (or, failing that, the last one).
@@ -65,7 +68,7 @@ function main(): void {
     if (b.target_date !== t.target_date || b.location !== t.location) throw new Error(`row ${i}: baselines out of order`);
     const p = keyed ? preds.find((r) => r.target_date === t.target_date && r.location === t.location) : preds[i];
     if (!p) throw new Error(`no autofit prediction for ${t.location} ${t.target_date}`);
-    const actual = num(t.pm25_target);
+    const actual = num(b.actual);
     if (actual === null) throw new Error(`row ${i}: no actual`);
     return {
       date: t.target_date,

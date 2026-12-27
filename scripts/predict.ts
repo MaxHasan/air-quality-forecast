@@ -129,7 +129,7 @@ import type {
 import { aggregateDailyWeather, groupByLocalDate, type HourlyWeather } from './lib/aggregate';
 import { DbFailure, describeDbError, loadLocations, serviceClient, upsertChunked, type LocationRecord } from './lib/db';
 import { fetchJson, sleep } from './lib/http';
-import { airQualityUrl, parseOpenMeteoAirQuality, parseOpenMeteoWeather, weatherUrl } from './lib/openmeteo';
+import { airQualityUrl, describeOutage, parseOpenMeteoAirQuality, parseOpenMeteoWeather, weatherUrl } from './lib/openmeteo';
 import { hasFlag, reportFatal, runJob, type RunLog } from './lib/run-log';
 
 const HORIZONS: readonly HorizonDays[] = [1, 2, 3] as const;
@@ -317,6 +317,7 @@ async function predictLocation(
   loc: LocationRecord,
   now: Date,
   dryRun: boolean,
+  forecastFailures: Record<string, number>,
 ): Promise<PredictionInsert[]> {
   const tz = loc.timezone as TimeZone;
   const today = todayLocalDate(tz, now);
@@ -325,6 +326,12 @@ async function predictLocation(
   const fetchedAt: IsoTimestamp = now.toISOString();
   const rows: PredictionInsert[] = [];
   const skips: string[] = [];
+  // Recorded as a scoped failure, not a skip: a skip leaves the run `ok`, which
+  // is how a missing forecast would go unnoticed. The other models still run.
+  const forecastFailed = (endpoint: 'weather' | 'cams', message: string): void => {
+    forecastFailures[endpoint] = (forecastFailures[endpoint] ?? 0) + 1;
+    run.failed(`openmeteo-${endpoint}:${loc.slug}`, new Error(message));
+  };
 
   /* -- 1. anchors + coefficients (database) ------------------------------- */
   const dailyMeans = dryRun ? [] : await readDailyMeans(loc.id);
@@ -378,10 +385,10 @@ async function predictLocation(
   let windByDate = new Map<LocalDate, ForecastDay>();
   const wxRes = await fetchJson<unknown>(weatherUrl(loc.lat, loc.lon, 1, FORECAST_DAYS));
   if (!wxRes.ok) {
-    skips.push(`weather forecast unavailable (${wxRes.message})`);
+    forecastFailed('weather', wxRes.message);
   } else {
     const parsed = parseOpenMeteoWeather(wxRes.data);
-    if (!parsed.ok) skips.push(`weather forecast unparseable (${parsed.reason}: ${parsed.detail})`);
+    if (!parsed.ok) forecastFailed('weather', `${parsed.reason}: ${parsed.detail}`);
     else
       windByDate = forecastByLocalDate(
         parsed.hours.map((h) => ({
@@ -402,11 +409,11 @@ async function predictLocation(
   const camsByDate = new Map<LocalDate, { mean: number; hours: number }>();
   const aqRes = await fetchJson<unknown>(airQualityUrl(loc.lat, loc.lon, FORECAST_DAYS));
   if (!aqRes.ok) {
-    skips.push(`CAMS forecast unavailable (${aqRes.message})`);
+    forecastFailed('cams', aqRes.message);
   } else {
     const parsed = parseOpenMeteoAirQuality(aqRes.data);
     if (!parsed.ok) {
-      skips.push(`CAMS forecast unparseable (${parsed.reason}: ${parsed.detail})`);
+      forecastFailed('cams', `${parsed.reason}: ${parsed.detail}`);
     } else {
       const usable = parsed.hours.filter((h) => h.pm25 !== null);
       for (const [date, hours] of groupByLocalDate(
@@ -588,10 +595,11 @@ async function main(): Promise<void> {
     }
 
     const all: PredictionInsert[] = [];
+    const forecastFailures: Record<string, number> = {};
     for (const [i, loc] of locations.entries()) {
       if (i > 0) await sleep(DELAY_MS);
       try {
-        all.push(...(await predictLocation(run, loc, now, dryRun)));
+        all.push(...(await predictLocation(run, loc, now, dryRun, forecastFailures)));
       } catch (err) {
         run.failed(`predict:${loc.slug}`, err);
       }
@@ -600,6 +608,12 @@ async function main(): Promise<void> {
     const byModel: Record<string, number> = {};
     for (const r of all) byModel[r.model] = (byModel[r.model] ?? 0) + 1;
     run.note({ predictions_by_model: byModel, locations: locations.length });
+
+    // `fatal` only marks the run; the rows below are still written. The non-zero
+    // exit is what makes predict-score.yml retry on another runner, and the
+    // upsert key makes that second pass fill in the missing models.
+    const outage = describeOutage(locations.length, forecastFailures);
+    if (outage) run.fatal(new Error(outage));
 
     if (dryRun) {
       run.upserted(all.length);

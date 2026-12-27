@@ -2,7 +2,7 @@
 # ingest-weather — hourly weather per location, four times a day.
 #
 # Weather moves slower than air quality and Open-Meteo is a courtesy rather than
-# a contract: 8 locations x 4 runs is 32 calls a day against a ~10k/day budget.
+# a contract: 11 locations x 4 runs is 44 calls a day against a 10k/day budget.
 #
 # The times (01/07/13/19 UTC = 08/14/20/02 WIB) spread the pull across the day
 # so that every run of predict.ts has weather no more than six hours old, and
@@ -32,6 +32,47 @@ jobs:
   ingest:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      outcome: ${{ steps.attempt.outcome }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Ingest Open-Meteo weather
+        id: attempt
+        # Stays green on failure; the `retry` job decides the final result.
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npm run ingest:weather -- --past-days ${{ github.event.inputs.past_days || '2' }}
+
+      # Weather rollups feed the wind term the regression is fitted on, so they
+      # are recomputed here too. The window follows past_days so that a manual
+      # backfill dispatch rolls up everything it just fetched.
+      - name: Roll up daily weather
+        if: steps.attempt.outcome == 'success'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npm run rollup -- --days ${{ github.event.inputs.past_days || '3' }}
+
+  # Second attempt, as a separate JOB so it gets a new runner and usually a new
+  # IP. Open-Meteo's quota is per IP and GitHub's runners share theirs, so on
+  # 2026-12-20 a run was refused for a daily limit this repo had not used.
+  # Only this job can turn the workflow red over it, so an email means both failed.
+  retry:
+    needs: ingest
+    if: needs.ingest.outputs.outcome == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v4
@@ -49,9 +90,6 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npm run ingest:weather -- --past-days ${{ github.event.inputs.past_days || '2' }}
 
-      # Weather rollups feed the wind term the regression is fitted on, so they
-      # are recomputed here too. The window follows past_days so that a manual
-      # backfill dispatch rolls up everything it just fetched.
       - name: Roll up daily weather
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}

@@ -49,6 +49,9 @@ jobs:
         id: attempt
         # Stays green on failure; the `retry` job decides the final result.
         continue-on-error: true
+        # Below the job limit on purpose: a step timeout counts as a failure and
+        # starts `retry`, while a job timeout cancels the job and skips it.
+        timeout-minutes: 7
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

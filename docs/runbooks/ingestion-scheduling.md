@@ -96,16 +96,15 @@ the external scheduler lapses.
 
 ### Status
 
-**As of 2026-12-27: token renewed, but the external schedule has not resumed.** `aqf_cron` was created on 2026-09-20 with a
-90-day life and expired on 2026-12-19. The last good dispatch was 09:00 UTC that day. cron-job.org
-then got 26 consecutive `401`s and disabled the `ingest-aq` job at 11:00 UTC on 12-20. Until the
-token was regenerated, only native triggers ran: 11 in about 58 hours. WAQI hours missed in that
-window cannot be recovered.
+**As of 2026-12-29: both external schedules are live.** From 2026-12-27 17:00 UTC to 12-29 23:00 UTC,
+`ingest-aq` was dispatched every hour (55 of 55) and `predict-score` daily at 17:30 UTC (3 of 3). Every
+run succeeded.
 
-After renewal, a test dispatch of each workflow landed and succeeded (12-21, 20:22 UTC). Those two
-are still the only dispatches: from 12-22 to 12-27 there were none, and `ingest-aq` ran 3-4 times a
-day on native triggers alone. So the token works and the cron-job.org jobs are not firing; check
-there that both are enabled and scheduled. Update this section once daily dispatches are confirmed.
+**The December 2026 outage.** `aqf_cron` was created on 2026-09-20 with a 90-day life and expired on
+2026-12-19. The last good dispatch was 09:00 UTC that day. cron-job.org then got 26 consecutive `401`s
+and disabled the `ingest-aq` job at 11:00 UTC on 12-20. The token was renewed and tested on 12-21, but
+no scheduled dispatches arrived until both jobs were enabled on 12-27. In between, `ingest-aq` ran only
+a few times a day on native triggers. WAQI hours missed in that window cannot be recovered.
 
 **`predict-score` was not really being pinged before that.** Its only dispatches were two on
 2026-09-20; every daily run since came from the native `schedule`, often hours late. An earlier

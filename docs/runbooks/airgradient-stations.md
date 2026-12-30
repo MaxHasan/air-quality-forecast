@@ -58,3 +58,9 @@ that before using it, because applying our correction again would bias every val
 Check 14 days of map history before choosing: a fresh reading does not show that a station is
 representative. Changing stations needs a decision, a migration and the mirror in
 `src/lib/stations.ts`.
+
+### Replacements chosen on 2026-12-30
+
+`supabase/migrations/0013_replace_lost_feeds.sql` lists them with distances and what was checked. It
+has no effect until it is applied in the Supabase SQL editor. The lost stations are left active, so
+they resume by themselves if they come back within 14 days.

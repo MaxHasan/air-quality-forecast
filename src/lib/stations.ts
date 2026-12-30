@@ -327,6 +327,30 @@ export const WAQI_STATIONS: readonly StationConfig[] = [
     name: 'Badung Sempidi, Bali',
     network: 'klhk',
   },
+  // Added 2026-12-30 (0013), after every other Jakarta South, Jakarta West and
+  // BSD feed was lost. All three sit outside the location they serve, at 7.9,
+  // 7.5 and 11.6 km from its anchor. See docs/runbooks/airgradient-stations.md.
+  {
+    locationSlug: 'jakarta-south',
+    source: 'waqi',
+    sourceStationId: '-3526639',
+    name: 'Pondok Aren, South Tangerang',
+    network: 'klhk',
+  },
+  {
+    locationSlug: 'jakarta-west',
+    source: 'waqi',
+    sourceStationId: '-515941',
+    name: 'Karang Tengah, Tangerang',
+    network: 'klhk',
+  },
+  {
+    locationSlug: 'bsd',
+    source: 'waqi',
+    sourceStationId: '-472477',
+    name: 'Curug, Tangerang Regency',
+    network: 'klhk',
+  },
 ] as const;
 
 /** Singapore reports PM2.5 per region, so the "station" is the region itself. */
@@ -372,6 +396,8 @@ export const AIRGRADIENT_STATIONS: readonly StationConfig[] = [
   { locationSlug: 'bali-denpasar', source: 'airgradient', sourceStationId: '77247', name: 'Tonja, Denpasar', network: 'nafas' },
   { locationSlug: 'bali-denpasar', source: 'airgradient', sourceStationId: '203332', name: 'Sibang Eco Village', network: null },
   { locationSlug: 'bali-denpasar', source: 'airgradient', sourceStationId: '203333', name: 'Canggu, Padang Linjong', network: null },
+  // Added 2026-12-30 (0013): 2.1 km from the Denpasar anchor.
+  { locationSlug: 'bali-denpasar', source: 'airgradient', sourceStationId: '203997', name: 'Shiva Industries, Denpasar', network: null },
 ] as const;
 
 export const ALL_STATIONS: readonly StationConfig[] = [

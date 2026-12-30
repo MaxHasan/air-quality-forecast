@@ -7,12 +7,12 @@ the log and `airgradient_missing` in the run's `meta`.
 
 ## What happened on 2026-12-28
 
-Times are UTC. Findings are from run logs and live calls made on 2026-12-30.
+Times are UTC. Findings are from `stations.last_seen_at`, run logs and live calls made on 2026-12-30.
 
 | station | last seen | what the evidence says |
 |---|---|---|
-| 84702 Menteng, 156523 Global Jaya, 74891 Ciputat, 77248 Pakubuwono 3 | 12-28 ~06:00 | gone together; WAQI's copy of Ciputat stops at 12-28 07:47 |
-| 199980 BMKG 1 | 12-28 ~06:00 | **still running**: live on AirGradient's map backend, absent from the public API |
+| 84702 Menteng, 156523 Global Jaya, 74891 Ciputat, 77248 Pakubuwono 3 | 12-28 07:00-08:01 | gone within about an hour; WAQI's copy of Ciputat stops at 12-28 07:47 |
+| 199980 BMKG 1 | 12-28 07:01 | **still running**: live on AirGradient's map backend, absent from the public API |
 | 203332 Sibang Eco Village (Bali) | 12-29 ~07:44 | separate: had been dropping in and out for weeks |
 | 84701 Kedoya Utara | between 12-18 and 12-20 | separate: WAQI's copy stops at 12-19 07:37 |
 

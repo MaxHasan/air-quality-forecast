@@ -48,13 +48,21 @@
  * writing its hours-old value into the current hour would be worse than writing
  * nothing: the daily average would silently include air that has already blown
  * away. Stale feeds are counted in `meta`, not in `failures`.
+ *
+ * The exception is AirGradient yielding nothing at all. One call serves every
+ * station, so zero rows is a source outage rather than a quiet sensor, and it
+ * is recorded as one scoped failure. RunLog's own rule then picks the status:
+ * `partial` (exit 0) for ingest-aq, whose WAQI and Singapore rows are still
+ * written and rolled up, and `error` (exit 1) for ingest-airgradient, which has
+ * nothing else to show for the run.
  */
 
+import { pathToFileURL } from 'node:url';
 import { DEFAULT_AQI_TABLE_ID } from '../../src/lib/aqi';
 import { addLocalDays, todayLocalDate } from '../../src/lib/format';
 import { DORMANT_STATION_DAYS, STALE_FEED_HOURS } from '../../src/lib/stations';
 import type { AqObservationInsert, JobName, Json, SgRegionName } from '../../src/lib/types';
-import { AIRGRADIENT_WORLD_URL, parseAirGradientWorld } from '../lib/airgradient';
+import { AIRGRADIENT_WORLD_URL, describeAirGradientOutage, parseAirGradientWorld } from '../lib/airgradient';
 import { parseDataGovSgPm25 } from '../lib/datagovsg';
 import { DbFailure, describeDbError, loadStations, serviceClient, upsertChunked, type StationRecord } from '../lib/db';
 import { fetchJson, sleep } from '../lib/http';
@@ -259,7 +267,7 @@ async function ingestDataGovSg(
 /* AirGradient                                                                */
 /* -------------------------------------------------------------------------- */
 
-async function ingestAirGradient(
+export async function ingestAirGradient(
   run: RunLog,
   stations: readonly StationRecord[],
   now: Date,
@@ -317,6 +325,9 @@ async function ingestAirGradient(
     // DORMANT_STATION_DAYS; this note is the early warning.
     console.log(`  ! airgradient ids not in world payload: ${parsed.missing.join(', ')}`);
   }
+
+  const outage = describeAirGradientOutage(parsed);
+  if (outage) run.failed('airgradient:world', new Error(outage));
 
   run.note({
     airgradient_stations: stations.length,
@@ -446,6 +457,12 @@ async function main(): Promise<void> {
     const seen: SeenMap = new Map();
     if (only) console.log(`[${jobName}] --only=${only}`);
 
+    // The dormancy sweep eventually deactivates every station of a dead source.
+    // Without this, a single-source job would then go quietly back to `ok`.
+    if (only !== null && waqiStations.length + sgStations.length + agStations.length === 0) {
+      throw new DbFailure(`no active ${only} stations to poll; the job has nothing to do until replacements are seeded`);
+    }
+
     /* -- fetch ------------------------------------------------------------- */
     let waqiRows: AqObservationInsert[] = [];
     if (waqiStations.length > 0) {
@@ -507,4 +524,7 @@ async function main(): Promise<void> {
   });
 }
 
-main().catch(reportFatal);
+// Only when run as a script, so tests can import the functions above.
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(reportFatal);
+}

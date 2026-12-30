@@ -285,3 +285,29 @@ export function parseAirGradientWorld(payload: unknown, options: AirGradientPars
     missing: [...options.wanted].filter((id) => !found.has(id)),
   };
 }
+
+/**
+ * Why a poll that parsed cleanly still produced nothing, or `null` if it
+ * produced something.
+ *
+ * A single quiet station is routine and stays a note in the run's meta. The
+ * whole source going quiet is not: in December 2026 every seeded id left the
+ * world payload and the job kept reporting `ok` with 0 rows, because each
+ * station's absence was treated as its own small, tolerable event.
+ */
+export function describeAirGradientOutage(parsed: AirGradientParsed): string | null {
+  if (parsed.readings.length > 0) return null;
+
+  const total = parsed.missing.length + parsed.skipped.length;
+  if (total === 0) return null; // nothing was asked for
+
+  if (parsed.skipped.length === 0) {
+    return (
+      `all ${total} configured station(s) are missing from the world payload: ${parsed.missing.join(', ')}. ` +
+      'See docs/runbooks/airgradient-stations.md.'
+    );
+  }
+  const reasons = parsed.skipped.map((s) => `${s.locationId} ${s.reason}`);
+  if (parsed.missing.length > 0) reasons.push(`missing: ${parsed.missing.join(', ')}`);
+  return `no usable reading from any of ${total} configured station(s) (${reasons.join('; ')})`;
+}

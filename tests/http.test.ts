@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { redactSecrets, safeUrlLabel } from '../scripts/lib/http';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchJson, redactSecrets, safeUrlLabel } from '../scripts/lib/http';
 
 /**
  * These tests guard a real exposure, not a hypothetical one.
@@ -82,5 +82,29 @@ describe('safeUrlLabel', () => {
     expect(safeUrlLabel('https://api-open.data.gov.sg/v2/real-time/api/pm25')).toBe(
       'https://api-open.data.gov.sg/v2/real-time/api/pm25',
     );
+  });
+});
+
+describe('fetchJson — 429 handling', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Serve the same 429 to every attempt and report how many were made. */
+  async function attemptsFor(reason: string): Promise<number> {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: true, reason }), { status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await fetchJson('https://api.open-meteo.com/v1/forecast', { retries: 2, backoffMs: 1 });
+    expect(res).toMatchObject({ ok: false, status: 429 });
+    // The reason has to survive into the log; it is what identified this failure.
+    if (!res.ok) expect(res.message).toContain(reason);
+    return fetchMock.mock.calls.length;
+  }
+
+  it('does not retry an exhausted daily or hourly quota', async () => {
+    expect(await attemptsFor('Daily API request limit exceeded. Please try again tomorrow.')).toBe(1);
+    expect(await attemptsFor('Hourly API request limit exceeded. Please try again in the next hour.')).toBe(1);
+  });
+
+  it('still retries any other 429', async () => {
+    expect(await attemptsFor('Too many concurrent requests')).toBe(3);
   });
 });

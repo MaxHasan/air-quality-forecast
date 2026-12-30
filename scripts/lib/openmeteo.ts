@@ -223,6 +223,21 @@ export function parseOpenMeteoAirQuality(
   return { ok: true, hours, clamped, badTimestamps };
 }
 
+/**
+ * Describe an endpoint that failed for EVERY location, or `null` if none did.
+ *
+ * One location failing is routine. All of them failing means a whole model is
+ * missing from the night's forecast, and since `persistence` and `rolling_mean`
+ * still write rows, nothing else would turn the run red.
+ */
+export function describeOutage(locations: number, failures: Readonly<Record<string, number>>): string | null {
+  if (locations === 0) return null;
+  const down = Object.entries(failures)
+    .filter(([, n]) => n >= locations)
+    .map(([endpoint]) => endpoint);
+  return down.length > 0 ? `Open-Meteo unavailable for all ${locations} location(s): ${down.join(', ')}` : null;
+}
+
 /* -------------------------------------------------------------------------- */
 /* URL builders — one place where the parameters are stated                   */
 /* -------------------------------------------------------------------------- */

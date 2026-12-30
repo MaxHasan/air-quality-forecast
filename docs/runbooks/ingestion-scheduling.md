@@ -79,6 +79,9 @@ group and cancel each other's value.
 — that is the whole permission set it needs. Create it yourself and paste it into the scheduler;
 it never belongs in this repository, in an environment variable here, or in a commit.
 
+The current token is `aqf_cron`. It **expires 2027-03-21**; renew it by 2027-03-14 (see
+[Renewing the token](#renewing-the-token)).
+
 **Worth pinging:**
 
 - `ingest-aq.yml` — hourly. The critical one; this is where the lost hours are.
@@ -91,10 +94,24 @@ hour, and `keepalive.yml` is weekly by design.
 **Keep the existing `schedule:` blocks.** They cost nothing when they fire and are the fallback if
 the external scheduler lapses.
 
-### Status: live since 2026-09-20
+### Status
 
-Both pingers are configured and returning `204`, and — the part a `204` alone does not prove — a
-dispatched run has actually landed and succeeded:
+**As of 2026-12-29: both external schedules are live.** From 2026-12-27 17:00 UTC to 12-29 23:00 UTC,
+`ingest-aq` was dispatched every hour (55 of 55) and `predict-score` daily at 17:30 UTC (3 of 3). Every
+run succeeded.
+
+**The December 2026 outage.** `aqf_cron` was created on 2026-09-20 with a 90-day life and expired on
+2026-12-19. The last good dispatch was 09:00 UTC that day. cron-job.org then got 26 consecutive `401`s
+and disabled the `ingest-aq` job at 11:00 UTC on 12-20. The token was renewed and tested on 12-21, but
+no scheduled dispatches arrived until both jobs were enabled on 12-27. In between, `ingest-aq` ran only
+a few times a day on native triggers. WAQI hours missed in that window cannot be recovered.
+
+**`predict-score` was not really being pinged before that.** Its only dispatches were two on
+2026-09-20; every daily run since came from the native `schedule`, often hours late. An earlier
+version of this section called both pingers live on the strength of those tests. A test run proves
+the token, not the schedule: check for dispatches on the *following* days.
+
+First set up on 2026-09-20, when the first dispatched `ingest-aq` run landed:
 
 ```
 09-20T10:05  workflow_dispatch  completed success
@@ -104,6 +121,22 @@ dispatched run has actually landed and succeeded:
 
 The `schedule` entries above it are the surviving native triggers, roughly five hours apart, which
 is the gap this exists to fill.
+
+## Renewing the token
+
+GitHub emails a warning 7 days and 1 day before expiry. After expiry the pinger gets `401`s, and
+cron-job.org eventually disables the job, which **stays disabled** after the token is fixed.
+
+1. GitHub → Settings → Developer settings → Fine-grained tokens → `aqf_cron` → **Regenerate token**.
+   Repository access and permissions carry over.
+2. In cron-job.org, set `Authorization` to `Bearer <TOKEN>` on **both** jobs, `ingest-aq` and
+   `predict-score`.
+3. Re-enable any disabled job, and confirm each one has a schedule.
+4. Test each job. `204` is good, `401` is a bad token, `403`/`404` is wrong access or permissions.
+5. The next day, confirm that scheduled dispatches are arriving for both:
+   `gh run list --workflow=ingest-aq.yml --event=workflow_dispatch` and the same for
+   `predict-score.yml`.
+6. Update the expiry date in this file and set a reminder for a week before it.
 
 ## What not to do
 

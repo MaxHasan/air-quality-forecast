@@ -8,8 +8,9 @@
  *
  * Scheduled four times a day (see .github/workflows/ingest-weather.yml).
  * Weather changes slower than air quality and Open-Meteo is a courtesy, not a
- * contract: eight locations × four runs is 32 calls a day against a ~10k/day
- * budget.
+ * contract: eleven locations × four runs is 44 calls a day against a 10k/day
+ * budget. That budget is counted per IP, and GitHub's runners share IPs, so it
+ * can be exhausted by strangers — hence the retry job in the workflow.
  *
  * ---------------------------------------------------------------------------
  * Why only hours that have already happened are stored

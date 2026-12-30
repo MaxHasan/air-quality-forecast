@@ -24,6 +24,8 @@
  *    request just makes the same mistake more slowly. Note that WAQI answers a
  *    bad station id with HTTP 200 and an error *body*, so status-based retry
  *    logic never sees it — that case belongs to the parser, not here.
+ *    One 429 is not a blip: Open-Meteo's "Daily/Hourly API request limit
+ *    exceeded". No backoff measured in seconds outlasts it, so it returns at once.
  */
 
 /** Successful fetch + JSON parse. `data` is unvalidated — parse it downstream. */
@@ -111,6 +113,17 @@ function isRetryableStatus(status: number): boolean {
 }
 
 /**
+ * True for a 429 whose quota will not reset within any backoff used here.
+ *
+ * Open-Meteo limits by IP, and GitHub's runners share theirs, so this can fire
+ * however few calls we make. What helps is a different runner, which is the
+ * workflow's job (see the retry job in ingest-weather.yml), not this loop's.
+ */
+export function isQuotaExhausted(status: number, body: string): boolean {
+  return status === 429 && /\b(daily|hourly) api request limit exceeded/i.test(body);
+}
+
+/**
  * GET a URL and parse the body as JSON.
  *
  * Returns `HttpErr` rather than throwing for every failure mode, including a
@@ -142,7 +155,7 @@ export async function fetchJson<T>(url: string, options: FetchJsonOptions = {}):
       if (!res.ok) {
         const body = redactSecrets((await res.text().catch(() => '')).slice(0, 300));
         last = { ok: false, status: res.status, message: `${label}: HTTP ${res.status} ${res.statusText} ${body}`.trim() };
-        if (!isRetryableStatus(res.status)) return last;
+        if (!isRetryableStatus(res.status) || isQuotaExhausted(res.status, body)) return last;
         continue;
       }
 
